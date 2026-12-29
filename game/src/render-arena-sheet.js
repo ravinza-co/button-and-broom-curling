@@ -139,9 +139,12 @@ export function drawSheet(ctx) {
       ctx.fillStyle = TEAMS[teamId].color; rr(ctx, x - 8, ry - 4, 16, 8, 4); ctx.fill();
     }
   }
-  ctx.fillStyle = 'rgba(39,65,86,0.8)'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText('← LANTERN STONES', VIEW.left + 640, top + 24);
-  ctx.fillText('← FROSTBITE STONES', VIEW.left + 640, bot - 56);
+  // Rack labels sit clear of the hog-line labels and the mid-sheet people:
+  // top label centred over the rack's right half, bottom label in the gap
+  // between the two leads.
+  ctx.fillStyle = 'rgba(39,65,86,0.85)'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('LANTERN STONES ↓', VIEW.left + 456, top + 18);
+  ctx.fillText('FROSTBITE STONES ↑', VIEW.left + 366, bot - 18);
   ctx.strokeStyle = 'rgba(160,195,220,0.5)'; ctx.lineWidth = 1;
   for (let i = 0; i < 46; i++) {
     const x = VIEW.left + rnd() * (VIEW.right - VIEW.left), y = top + rnd() * (bot - top);
@@ -210,9 +213,17 @@ export function drawTrail(ctx, stone, label = true) {
   }
   const last = stone.trail[stone.trail.length - 1];
   if (last.swept && label) {
+    // Pill up-left of the stone, clear of both sweepers flanking it.
     const p = toPx(last.x, last.y);
-    ctx.fillStyle = '#8a5a00'; ctx.font = 'bold 14px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('🧹 BRUSH TRAIL', p.x - 60, p.y + 48);
+    ctx.font = 'bold 14px system-ui, sans-serif'; ctx.textAlign = 'center';
+    const text = '🧹 BRUSH TRAIL';
+    const w = ctx.measureText(text).width + 22;
+    const cx = Math.max(120, p.x - 196), cy = Math.max(238, p.y - 54);
+    ctx.fillStyle = 'rgba(255,248,230,0.94)';
+    rr(ctx, cx - w / 2, cy - 14, w, 28, 14); ctx.fill();
+    ctx.strokeStyle = 'rgba(138,90,0,0.7)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#8a5a00'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, cy + 1);
   }
 }
 
@@ -366,6 +377,8 @@ export function panel(ctx, x, y, w, h, fill = 'rgba(10,22,38,0.86)') {
 }
 
 export function meter(ctx, x, y, w, frac, col, label, valueText) {
+  // Dark backing strip so meter labels stay readable over the crowd band.
+  ctx.fillStyle = 'rgba(6,16,30,0.72)'; rr(ctx, x - 6, y - 22, w + 12, 20, 8); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.16)'; rr(ctx, x, y, w, 16, 8); ctx.fill();
   ctx.fillStyle = col; rr(ctx, x, y, Math.max(10, w * Math.min(1, Math.max(0, frac))), 16, 8); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';

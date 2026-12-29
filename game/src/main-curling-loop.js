@@ -346,10 +346,14 @@ function drawAimGuide() {
   ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center';
   const aimText = `🎯 AIM: ${SHOT_TYPES[state.shotType].name}`;
   const aw = ctx.measureText(aimText).width + 22;
+  // Keep the aim pill clear of the THE HOUSE · BUTTON pill (top-right of
+  // the sheet): slide it left and down when the target is high in the house.
+  let pillCx = to.x - 150, pillCy = to.y - 98;
+  if (pillCx + aw / 2 > 862 && pillCy < 268) { pillCx = 862 - aw / 2; pillCy = Math.max(pillCy + 34, 282); }
   ctx.fillStyle = 'rgba(8,63,69,0.92)';
-  ctx.beginPath(); ctx.roundRect(to.x - 150 - aw / 2, to.y - 112, aw, 28, 14); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(pillCx - aw / 2, pillCy - 14, aw, 28, 14); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
-  ctx.fillText(aimText, to.x - 150, to.y - 97);
+  ctx.fillText(aimText, pillCx, pillCy + 1);
   // Where this weight stops, if unswept — the honest club readout.
   const stopX = (speedForPower(state.power) ** 2) / (2 * ICE.friction);
   const sp = toPx(Math.min(stopX, SHEET.houseX + 1.2), state.aimY * 0.8);
@@ -377,6 +381,8 @@ function drawPeople() {
   drawPerson(ctx, house.x + 92, VIEW.centreY + 128, other, 'skip',
     other === 'you' ? 'SKIP MAYA' : 'SKIP BRUNO', state.t + 2, -1);
   // Vice-skips and leads work the middle of the sheet — no dead ice.
+  // On the end/match card they step aside so no label peeks from behind it.
+  if (state.phase === 'end-card' || state.phase === 'match-card') return;
   const mid = toPx(15.5, 0);
   drawPerson(ctx, mid.x - 120, VIEW.centreY - 128, 'you', 'sweep', 'VICE-SKIP RUTH', state.t + 1);
   drawPerson(ctx, mid.x + 30, VIEW.centreY + 132, 'cpu', 'skip', 'LEAD OTTO', state.t + 3, -1);
@@ -429,8 +435,8 @@ function drawBottomPanel() {
   meter(ctx, 584, 696, 250, state.curl > 0 ? 0.85 : 0.15, '#7fe3ea',
     'CURL  Q / E', state.curl > 0 ? 'OUT ↷' : 'IN ↶');
   const friction = state.sweeping ? ICE.sweptFriction : ICE.friction;
-  meter(ctx, 868, 658, 170, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
-    'ICE FRICTION', state.sweeping ? 'SWEPT ↓' : 'PEBBLE');
+  meter(ctx, 864, 658, 166, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
+    'ICE FRICTION', state.sweeping ? 'SWEPT' : 'PEBBLE');
   ctx.fillStyle = '#d7e7f2'; ctx.font = '13px system-ui, sans-serif'; ctx.textAlign = 'left';
   ctx.fillText('MOUSE aim · CLICK/SPACE throw', 868, 692);
   ctx.fillText('hold SPACE sweep · R restart · M mute', 868, 708 - 4);
@@ -447,39 +453,42 @@ function drawMessage() {
 
 function drawEndCard() {
   if (state.phase !== 'end-card' && state.phase !== 'match-card') return;
-  panel(ctx, 340, 196, 600, 330, 'rgba(8,20,36,0.94)');
+  // Compact card offset to the left of the sheet so the house, both teams'
+  // stones and the brush trail stay visible beside it.
+  const cx = 404;
+  panel(ctx, 142, 212, 524, 306, 'rgba(8,20,36,0.9)');
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffd23f'; ctx.font = 'bold 34px system-ui, sans-serif';
-  ctx.fillText(state.phase === 'match-card' ? '🏆 MATCH RESULT' : `END ${state.end} SCORED`, 640, 240);
+  ctx.fillStyle = '#ffd23f'; ctx.font = 'bold 32px system-ui, sans-serif';
+  ctx.fillText(state.phase === 'match-card' ? '🏆 MATCH RESULT' : `END ${state.end} SCORED`, cx, 252);
   // End-by-end scoreboard
-  ctx.font = 'bold 17px system-ui, sans-serif';
-  const colX = (i) => 470 + i * 92;
-  ctx.fillStyle = '#bcd6ea'; ctx.fillText('END', 420, 292);
-  for (let i = 0; i < ENDS_IN_MATCH; i++) ctx.fillText(String(i + 1), colX(i), 292);
-  ctx.fillText('TOTAL', colX(ENDS_IN_MATCH) + 16, 292);
-  for (const [team, y] of [['you', 332], ['cpu', 372]]) {
-    ctx.fillStyle = TEAMS[team].light; ctx.font = 'bold 19px system-ui, sans-serif';
-    ctx.fillText(TEAMS[team].short + (state.hammer === team ? ' 🔨' : ''), 420, y);
+  ctx.font = 'bold 16px system-ui, sans-serif';
+  const colX = (i) => 318 + i * 68;
+  ctx.fillStyle = '#bcd6ea'; ctx.fillText('END', 226, 300);
+  for (let i = 0; i < ENDS_IN_MATCH; i++) ctx.fillText(String(i + 1), colX(i), 300);
+  ctx.fillText('TOTAL', colX(ENDS_IN_MATCH) + 4, 300);
+  for (const [team, y] of [['you', 338], ['cpu', 376]]) {
+    ctx.fillStyle = TEAMS[team].light; ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillText(TEAMS[team].short + (state.hammer === team ? ' 🔨' : ''), 226, y);
     ctx.fillStyle = '#fff';
     for (let i = 0; i < ENDS_IN_MATCH; i++) {
       const rec = state.endScores[i];
       ctx.fillText(rec ? String(rec.scorer === team ? rec.points : 0) : '·', colX(i), y);
     }
-    ctx.font = 'bold 26px system-ui, sans-serif';
-    ctx.fillText(String(state.score[team]), colX(ENDS_IN_MATCH) + 16, y);
+    ctx.font = 'bold 25px system-ui, sans-serif';
+    ctx.fillText(String(state.score[team]), colX(ENDS_IN_MATCH) + 4, y);
   }
-  ctx.font = 'bold 21px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px system-ui, sans-serif'; ctx.fillStyle = '#fff';
   if (state.phase === 'match-card') {
     const winner = state.score.you === state.score.cpu ? null : state.score.you > state.score.cpu ? 'you' : 'cpu';
     ctx.fillText(winner === 'you' ? '🎉 LANTERN CLUB WINS THE BONSPIEL!'
-      : winner === 'cpu' ? 'Frostbite takes it — the ice remembers. Rematch?'
-      : 'A dead-even bonspiel. Honours shared!', 640, 436);
-    ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = '#bcd6ea';
-    ctx.fillText('SPACE or click for a rematch', 640, 478);
+      : winner === 'cpu' ? 'Frostbite takes it — rematch?'
+      : 'A dead-even bonspiel. Honours shared!', cx, 434);
+    ctx.font = '15px system-ui, sans-serif'; ctx.fillStyle = '#bcd6ea';
+    ctx.fillText('SPACE or click for a rematch', cx, 474);
   } else {
-    ctx.fillText(state.message, 640, 436);
-    ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = '#bcd6ea';
-    ctx.fillText(`${TEAMS[state.hammer].short} has the hammer 🔨 next end · SPACE to continue`, 640, 478);
+    ctx.fillText(state.message, cx, 434);
+    ctx.font = '15px system-ui, sans-serif'; ctx.fillStyle = '#bcd6ea';
+    ctx.fillText(`${TEAMS[state.hammer].short} has the hammer 🔨 next · SPACE`, cx, 474);
   }
 }
 
