@@ -10,7 +10,7 @@ import {
   planAiShot, launchVelocity, drawSpeed,
 } from './curling-rules.js';
 import {
-  VIEW, toPx, drawArena, drawSheet, drawTrail, drawStone, drawPerson, panel, meter,
+  VIEW, toPx, drawArena, drawSheet, drawTrail, drawStone, drawPerson, panel, meter, drawScoreTower,
 } from './render-arena-sheet.js';
 
 const canvas = document.getElementById('game');
@@ -343,15 +343,26 @@ function drawAimGuide() {
   ctx.beginPath(); ctx.arc(to.x, to.y, 24, 0, 7); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(to.x - 32, to.y); ctx.lineTo(to.x + 32, to.y);
   ctx.moveTo(to.x, to.y - 32); ctx.lineTo(to.x, to.y + 32); ctx.stroke();
-  ctx.fillStyle = '#083f45'; ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText(`AIM: ${SHOT_TYPES[state.shotType].name}`, to.x - 150, to.y - 96);
+  ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center';
+  const aimText = `🎯 AIM: ${SHOT_TYPES[state.shotType].name}`;
+  const aw = ctx.measureText(aimText).width + 22;
+  ctx.fillStyle = 'rgba(8,63,69,0.92)';
+  ctx.beginPath(); ctx.roundRect(to.x - 150 - aw / 2, to.y - 112, aw, 28, 14); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+  ctx.fillText(aimText, to.x - 150, to.y - 97);
   // Where this weight stops, if unswept — the honest club readout.
   const stopX = (speedForPower(state.power) ** 2) / (2 * ICE.friction);
   const sp = toPx(Math.min(stopX, SHEET.houseX + 1.2), state.aimY * 0.8);
   ctx.fillStyle = '#b8860b';
   ctx.beginPath(); ctx.moveTo(sp.x, sp.y - 40); ctx.lineTo(sp.x - 10, sp.y - 58); ctx.lineTo(sp.x + 10, sp.y - 58); ctx.closePath(); ctx.fill();
   ctx.font = 'bold 13px system-ui, sans-serif';
-  ctx.fillText('WEIGHT STOPS HERE', sp.x - 40, sp.y + 52);
+  const wl = '⚖ WEIGHT STOPS HERE';
+  const ww = ctx.measureText(wl).width + 20;
+  const wx = Math.max(70, Math.min(800, sp.x - ww / 2));
+  ctx.fillStyle = 'rgba(10,22,38,0.88)';
+  ctx.beginPath(); ctx.roundRect(wx, sp.y + 34, ww, 26, 13); ctx.fill();
+  ctx.fillStyle = '#ffd23f'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(wl, wx + ww / 2, sp.y + 48);
 }
 
 function drawPeople() {
@@ -360,11 +371,16 @@ function drawPeople() {
   const throwing = state.phase === 'slide' ? state.currentStone.team : state.turn;
   // Skips stand by the house calling the shot; the throwing team's skip is
   // the big figure with the broom target planted.
-  drawPerson(ctx, house.x + 96, VIEW.centreY - 96, throwing, 'skip',
-    throwing === 'you' ? 'SKIP MAYA (YOU)' : 'SKIP BRUNO (CPU)', state.t, -1);
+  drawPerson(ctx, house.x + 92, VIEW.centreY - 118, throwing, 'skip',
+    throwing === 'you' ? 'SKIP MAYA' : 'SKIP BRUNO', state.t, -1);
   const other = throwing === 'you' ? 'cpu' : 'you';
-  drawPerson(ctx, house.x + 96, VIEW.centreY + 118, other, 'skip',
+  drawPerson(ctx, house.x + 92, VIEW.centreY + 128, other, 'skip',
     other === 'you' ? 'SKIP MAYA' : 'SKIP BRUNO', state.t + 2, -1);
+  // Vice-skips and leads work the middle of the sheet — no dead ice.
+  const mid = toPx(15.5, 0);
+  drawPerson(ctx, mid.x - 120, VIEW.centreY - 128, 'you', 'sweep', 'VICE-SKIP RUTH', state.t + 1);
+  drawPerson(ctx, mid.x + 30, VIEW.centreY + 132, 'cpu', 'skip', 'LEAD OTTO', state.t + 3, -1);
+  drawPerson(ctx, toPx(8.5, 0).x, VIEW.centreY + 132, 'you', 'skip', 'LEAD PIP', state.t + 5);
   // Thrower in the hack while aiming / thinking.
   if (state.phase === 'aim' || state.phase === 'ai-think') {
     drawPerson(ctx, hack.x + 40, VIEW.centreY - 74, state.turn, 'throw',
@@ -411,7 +427,7 @@ function drawBottomPanel() {
   ctx.fillText('DRAW', 584 + 250 * drawP, 684);
   // Curl + friction readouts
   meter(ctx, 584, 696, 250, state.curl > 0 ? 0.85 : 0.15, '#7fe3ea',
-    'CURL  Q in-turn · E out-turn', state.curl > 0 ? 'OUT ↷' : 'IN ↶');
+    'CURL  Q / E', state.curl > 0 ? 'OUT ↷' : 'IN ↶');
   const friction = state.sweeping ? ICE.sweptFriction : ICE.friction;
   meter(ctx, 868, 658, 170, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
     'ICE FRICTION', state.sweeping ? 'SWEPT ↓' : 'PEBBLE');
@@ -479,6 +495,7 @@ function draw() {
     drawStone(ctx, s, isShot && state.phase !== 'slide');
   }
   drawPeople();
+  drawScoreTower(ctx, state, stonesLeft);
   drawTopBar();
   drawBottomPanel();
   drawMessage();
