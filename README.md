@@ -34,6 +34,10 @@ sweepers are all drawn in code, and the sounds are synthesized.
 | ↑ ↓ or W S | Power up / down |
 | ← → or A D | Aim left / right |
 | Q / E | Curl: in-turn / out-turn |
+| T | Mode: 1P vs CPU ⇄ 2P hotseat (share mouse/keys/touch) |
+| G | AI difficulty: Rookie / Club / Pro |
+| H / P | Help overlay / pause |
+| Touch | Tap to throw, hold to sweep |
 | R | Restart match |
 | M | Mute |
 
@@ -49,9 +53,14 @@ sweepers are all drawn in code, and the sounds are synthesized.
 - **Ends and the hammer**: six stones a side per end, four ends; only the
   team closest to the button scores, one per stone inside the opponent's
   best; the hammer 🔨 passes to whoever did not score and stays on a blank.
+  Tied after four ends? An **extra end** decides the match, as in a real
+  bonspiel — the scoreboard says so before it happens.
 - **Hog-line rule**: a stone that never crosses the far hog line is removed.
 - **An AI skip** who reads the house and chooses draw, guard or takeout
-  with human-sized error, so ends stay winnable but never free.
+  with human-sized error, so ends stay winnable but never free — at three
+  labelled difficulty tiers (Rookie / Club / Pro) that scale his error and
+  appetite for the takeout. Or skip the AI entirely: **2P hotseat** puts
+  Player 1 and Player 2 on the same mouse, keyboard or touchscreen.
 - End-by-end scoreboard, stones-remaining tracker, shot-type buttons with
   weight presets, a draw-weight tick on the power meter, and a
   "weight stops here" marker so every throw is an informed call.

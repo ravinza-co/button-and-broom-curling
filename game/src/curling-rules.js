@@ -27,6 +27,23 @@ export const TEAMS = {
 export const STONES_PER_END = 6;
 export const ENDS_IN_MATCH = 4;
 
+// AI difficulty tiers: errorScale multiplies every human-sized error in
+// planAiShot; takeoutChance is how often the AI attacks a shot stone.
+export const DIFFICULTIES = {
+  rookie: { id: 'rookie', name: 'ROOKIE', errorScale: 1.9, takeoutChance: 0.42 },
+  club: { id: 'club', name: 'CLUB', errorScale: 1.0, takeoutChance: 0.72 },
+  pro: { id: 'pro', name: 'PRO', errorScale: 0.42, takeoutChance: 0.92 },
+};
+export const DIFFICULTY_ORDER = ['rookie', 'club', 'pro'];
+
+// Match outcome after an end: tied at the scheduled end means one extra
+// end decides it (real bonspiel rule); extra ends repeat while still tied.
+export function matchOutcome(score, end, endsInMatch = ENDS_IN_MATCH) {
+  if (end < endsInMatch) return { finished: false, extraEnd: false, winner: null };
+  if (score.you === score.cpu) return { finished: false, extraEnd: true, winner: null };
+  return { finished: true, extraEnd: end > endsInMatch, winner: score.you > score.cpu ? 'you' : 'cpu' };
+}
+
 // Ice friction: deceleration in m/s^2. Sweeping warms the pebble and cuts
 // friction, which is the whole point of the brooms.
 export const ICE = {
@@ -155,13 +172,14 @@ export function nextHammer(hammer, result) {
 
 // AI shot choice: read the house and pick draw / guard / takeout with a
 // human-sized error, so ends stay winnable but never free.
-export function planAiShot(stones, rng = Math.random) {
+export function planAiShot(stones, rng = Math.random, difficulty = 'club') {
+  const tier = DIFFICULTIES[difficulty] ?? DIFFICULTIES.club;
   const live = stones.filter((s) => !s.out);
   const yours = live.filter((s) => s.team === 'you')
     .map((s) => ({ s, d: Math.hypot(s.x - SHEET.houseX, s.y) }))
     .sort((a, b) => a.d - b.d);
-  const err = () => (rng() - 0.5) * 2;
-  if (yours.length && yours[0].d < 1.1 && rng() < 0.72) {
+  const err = () => (rng() - 0.5) * 2 * tier.errorScale;
+  if (yours.length && yours[0].d < 1.1 && rng() < tier.takeoutChance) {
     // Takeout: hit the shot stone with weight to spare.
     const t = yours[0].s;
     return { type: 'takeout', targetX: t.x, targetY: t.y, speed: drawSpeed(t.x + 7), spin: err() * 0.25, aimError: err() * 0.16 };

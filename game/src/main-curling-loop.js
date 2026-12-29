@@ -7,7 +7,7 @@
 import {
   SHEET, TEAMS, STONES_PER_END, ENDS_IN_MATCH, ICE,
   makeStone, stepStones, applyHogRule, scoreEnd, nextHammer,
-  planAiShot, launchVelocity, drawSpeed,
+  planAiShot, launchVelocity, drawSpeed, DIFFICULTIES, DIFFICULTY_ORDER, matchOutcome,
 } from './curling-rules.js';
 import {
   VIEW, toPx, drawArena, drawSheet, drawTrail, drawStone, drawPerson, panel, meter, drawScoreTower,
@@ -44,6 +44,11 @@ const state = {
   timer: 0,
   lastResult: null,
   muted: false,
+  mode: 'cpu', // cpu = 1P vs AI, hotseat = 2P same keyboard/mouse/touch
+  difficulty: 'club',
+  extraEnd: false,
+  help: false,
+  paused: false,
   t: 0,
 };
 
@@ -52,6 +57,8 @@ function powerForSpeed(v) { return (v - 3.1) / 5.6; }
 
 function stonesLeft(team) { return STONES_PER_END - state.thrown[team]; }
 function endOver() { return stonesLeft('you') === 0 && stonesLeft('cpu') === 0; }
+function humanTurn() { return state.mode === 'hotseat' || state.turn === 'you'; }
+function teamLabel(team) { return state.mode === 'hotseat' ? (team === 'you' ? 'PLAYER 1' : 'PLAYER 2') : TEAMS[team].short; }
 
 // --- sound: tiny WebAudio clacks, broom swishes and crowd swells ----------
 let audio = null;
@@ -81,6 +88,7 @@ function resetMatch() {
   state.score = { you: 0, cpu: 0 };
   state.endScores = [];
   state.hammer = 'cpu';
+  state.extraEnd = false;
   startEnd();
 }
 
@@ -90,17 +98,17 @@ function startEnd() {
   // The team without the hammer throws the first stone of the end.
   state.turn = state.hammer === 'you' ? 'cpu' : 'you';
   state.lastResult = null;
-  nextTurn(`End ${state.end} of ${ENDS_IN_MATCH}. ${TEAMS[state.hammer].short} holds the hammer 🔨`);
+  nextTurn(state.extraEnd ? `EXTRA END ${state.end} — tied match, this end decides!` : `End ${state.end} of ${ENDS_IN_MATCH}. ${TEAMS[state.hammer].short} holds the hammer 🔨`);
 }
 
 function nextTurn(prefix = '') {
   if (endOver()) return finishEnd();
-  state.phase = state.turn === 'you' ? 'aim' : 'ai-think';
-  state.timer = state.turn === 'cpu' ? 1.15 : 0;
+  state.phase = humanTurn() ? 'aim' : 'ai-think';
+  state.timer = humanTurn() ? 0 : 1.15;
   state.sweeping = false;
-  if (state.turn === 'you') {
+  if (humanTurn()) {
     applyShotPreset(state.shotType);
-    state.message = `${prefix} Your stone (${stonesLeft('you')} left).`.trim();
+    state.message = `${prefix} ${teamLabel(state.turn)} stone (${stonesLeft(state.turn)} left).`.trim();
   } else {
     state.message = `${prefix} Frostbite skip is reading the ice…`.trim();
   }
@@ -123,7 +131,8 @@ function applyShotPreset(type) {
 }
 
 function cpuShotStone() {
-  return state.stones.filter((s) => !s.out && s.team === 'cpu')
+  const opp = state.turn === 'you' ? 'cpu' : 'you';
+  return state.stones.filter((s) => !s.out && s.team === opp)
     .sort((a, b) => Math.hypot(a.x - SHEET.houseX, a.y) - Math.hypot(b.x - SHEET.houseX, b.y))[0] ?? null;
 }
 
@@ -137,8 +146,8 @@ function throwStone(team, shot) {
   state.phase = 'slide';
   state.currentStone = stone;
   sfx.throwStone();
-  state.message = team === 'you'
-    ? `${SHOT_TYPES[state.shotType].name} away! Hold SPACE to SWEEP!`
+  state.message = humanTurn()
+    ? `${teamLabel(team)} ${SHOT_TYPES[state.shotType].name} away! Hold SPACE / touch to SWEEP!`
     : `Frostbite throws a ${shot.type.toUpperCase()}…`;
   statusEl.textContent = state.message;
 }
@@ -147,7 +156,7 @@ function throwPlayerStone() {
   const targetX = state.shotType === 'guard' ? SHEET.houseX - 3.6
     : state.shotType === 'takeout' ? (cpuShotStone()?.x ?? SHEET.houseX)
     : SHEET.houseX;
-  throwStone('you', {
+  throwStone(state.turn, {
     type: state.shotType, targetX, targetY: state.aimY,
     speed: speedForPower(state.power), spin: state.curl * 0.85, aimError: 0,
   });
@@ -182,10 +191,14 @@ function finishEnd() {
   if (result.scorer) state.score[result.scorer] += result.points;
   state.endScores.push({ end: state.end, ...result });
   state.hammer = nextHammer(state.hammer, result);
-  state.phase = state.end >= ENDS_IN_MATCH ? 'match-card' : 'end-card';
+  const outcome = matchOutcome(state.score, state.end);
+  state.extraEnd = outcome.extraEnd && !outcome.finished;
+  state.phase = outcome.finished ? 'match-card' : 'end-card';
   state.timer = 4.2;
   if (result.scorer === 'you') sfx.score(); else if (result.scorer) sfx.groan();
-  state.message = result.scorer
+  state.message = state.extraEnd
+    ? `TIED ${state.score.you}–${state.score.cpu}! Extra end decides the match!`
+    : result.scorer
     ? `${TEAMS[result.scorer].short} scores ${result.points} in end ${state.end}!`
     : `Blank end ${state.end} — nobody scores, hammer stays.`;
   statusEl.textContent = state.message;
@@ -202,6 +215,10 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') state.curl = -1;
   if (e.code === 'KeyE') state.curl = 1;
   if (e.code === 'KeyM') state.muted = !state.muted;
+  if (e.code === 'KeyT') { state.mode = state.mode === 'cpu' ? 'hotseat' : 'cpu'; if (state.phase === 'ai-think' && humanTurn()) nextTurn('2P hotseat on.'); }
+  if (e.code === 'KeyG') state.difficulty = DIFFICULTY_ORDER[(DIFFICULTY_ORDER.indexOf(state.difficulty) + 1) % 3];
+  if (e.code === 'KeyH') state.help = !state.help;
+  if (e.code === 'KeyP') state.paused = !state.paused;
   if (e.code === 'KeyR') resetMatch();
   if (e.code === 'Space') {
     e.preventDefault();
@@ -227,6 +244,17 @@ canvas.addEventListener('pointerdown', (e) => {
   const r = canvas.getBoundingClientRect();
   const mx = ((e.clientX - r.left) / r.width) * VIEW.w;
   const my = ((e.clientY - r.top) / r.height) * VIEW.h;
+  if (state.help || state.paused) { state.help = false; state.paused = false; return; }
+  // Mode + difficulty selectors, bottom-right (labelled, clickable/tappable).
+  if (my > 638 && my < 664 && mx > 1078) {
+    state.mode = mx < 1162 ? 'cpu' : 'hotseat';
+    if (state.phase === 'ai-think' && humanTurn()) nextTurn('2P hotseat on.');
+    return;
+  }
+  if (my > 670 && my < 696 && mx > 1078) {
+    state.difficulty = DIFFICULTY_ORDER[Math.min(2, Math.max(0, ((mx - 1078) / 56) | 0))];
+    return;
+  }
   // Shot-type buttons live in the bottom panel.
   if (state.phase === 'aim' && my > 648 && my < 692) {
     const types = Object.keys(SHOT_TYPES);
@@ -248,6 +276,7 @@ function advanceEnd() {
 
 // --- update -----------------------------------------------------------------
 function update(dt) {
+  if (state.paused || state.help) return;
   state.t += dt;
   if (state.phase === 'aim') {
     if (keys.has('ArrowUp') || keys.has('KeyW')) state.power = Math.min(1, state.power + dt * 0.35);
@@ -257,17 +286,17 @@ function update(dt) {
   }
   if (state.phase === 'ai-think') {
     state.timer -= dt;
-    if (state.timer <= 0) throwStone('cpu', planAiShot(state.stones));
+    if (state.timer <= 0) throwStone('cpu', planAiShot(state.stones, Math.random, state.difficulty));
   }
   if (state.phase === 'slide') {
     const stone = state.currentStone;
-    state.sweeping = stone.team === 'you' && (keys.has('Space') || mouseDown);
+    state.sweeping = (state.mode === 'hotseat' || stone.team === 'you') && (keys.has('Space') || mouseDown);
     if (state.sweeping && Math.random() < 0.3) sfx.sweep();
     // Fixed substeps keep collisions honest at any frame rate.
     let moving = true;
     const steps = 4;
     for (let i = 0; i < steps; i++) {
-      moving = stepStones(state.stones, dt / steps, state.sweeping ? 'you' : null);
+      moving = stepStones(state.stones, dt / steps, state.sweeping ? stone.team : null);
     }
     if (state.stones.some((s) => s.clacked)) {
       sfx.clack();
@@ -293,9 +322,9 @@ function drawTopBar() {
   // End + score + hammer, the three things the brief demands on screen.
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui, sans-serif';
-  ctx.fillText(`END ${state.end} / ${ENDS_IN_MATCH}`, 520, 40);
+  ctx.fillText(state.extraEnd ? `EXTRA END ${state.end}` : `END ${state.end} / ${ENDS_IN_MATCH}`, 520, 40);
   ctx.font = 'bold 15px system-ui, sans-serif'; ctx.fillStyle = '#bcd6ea';
-  ctx.fillText(state.phase === 'match-card' ? 'FINAL' : 'IN PLAY', 520, 66);
+  ctx.fillText(state.phase === 'match-card' ? 'FINAL' : state.extraEnd ? 'TIE-BREAK END' : 'IN PLAY', 520, 66);
   const scoreBox = (x, team) => {
     const t = TEAMS[team];
     ctx.fillStyle = t.color; ctx.beginPath(); ctx.roundRect(x, 22, 196, 52, 12); ctx.fill();
@@ -414,7 +443,7 @@ function drawBottomPanel() {
   // Shot-type buttons
   Object.entries(SHOT_TYPES).forEach(([type, info], i) => {
     const x = 36 + i * 176;
-    const active = state.shotType === type && state.turn === 'you';
+    const active = state.shotType === type && humanTurn();
     ctx.fillStyle = active ? '#0e7c86' : 'rgba(255,255,255,0.12)';
     ctx.beginPath(); ctx.roundRect(x, 648, 162, 44, 10); ctx.fill();
     if (active) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3; ctx.stroke(); }
@@ -435,11 +464,28 @@ function drawBottomPanel() {
   meter(ctx, 584, 696, 250, state.curl > 0 ? 0.85 : 0.15, '#7fe3ea',
     'CURL  Q / E', state.curl > 0 ? 'OUT ↷' : 'IN ↶');
   const friction = state.sweeping ? ICE.sweptFriction : ICE.friction;
-  meter(ctx, 864, 658, 166, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
+  meter(ctx, 856, 658, 168, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
     'ICE FRICTION', state.sweeping ? 'SWEPT' : 'PEBBLE');
-  ctx.fillStyle = '#d7e7f2'; ctx.font = '13px system-ui, sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText('MOUSE aim · CLICK/SPACE throw', 868, 692);
-  ctx.fillText('hold SPACE sweep · R restart · M mute', 868, 708 - 4);
+  ctx.fillStyle = '#d7e7f2'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('TOUCH: tap throw', 856, 690);
+  ctx.fillText('hold to sweep', 856, 706);
+  // Mode + AI difficulty selectors (T / G keys, click or tap).
+  const pill = (x, y, w, text, on) => {
+    ctx.fillStyle = on ? '#ffd23f' : 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.roundRect(x, y, w, 26, 9); ctx.fill();
+    ctx.fillStyle = on ? '#22303e' : '#d7e7f2';
+    ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(text, x + w / 2, y + 14);
+  };
+  ctx.fillStyle = '#bcd6ea'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('MODE', 1036, 652);
+  pill(1078, 638, 80, '1P vs CPU', state.mode === 'cpu');
+  pill(1162, 638, 82, '2P HOTSEAT', state.mode === 'hotseat');
+  ctx.fillStyle = '#bcd6ea'; ctx.textAlign = 'left';
+  ctx.fillText('AI', 1036, 684);
+  DIFFICULTY_ORDER.forEach((d, i) => pill(1078 + i * 56, 670, 52, DIFFICULTIES[d].name, state.difficulty === d));
+  ctx.fillStyle = '#d7e7f2'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('T MODE · G AI · H HELP · P PAUSE', 1140, 708);
 }
 
 function drawMessage() {
@@ -462,20 +508,21 @@ function drawEndCard() {
   ctx.fillText(state.phase === 'match-card' ? '🏆 MATCH RESULT' : `END ${state.end} SCORED`, cx, 252);
   // End-by-end scoreboard
   ctx.font = 'bold 16px system-ui, sans-serif';
-  const colX = (i) => 318 + i * 68;
+  const cols = Math.max(ENDS_IN_MATCH, state.endScores.length);
+  const colX = (i) => 318 + i * Math.min(68, 300 / cols);
   ctx.fillStyle = '#bcd6ea'; ctx.fillText('END', 226, 300);
-  for (let i = 0; i < ENDS_IN_MATCH; i++) ctx.fillText(String(i + 1), colX(i), 300);
-  ctx.fillText('TOTAL', colX(ENDS_IN_MATCH) + 4, 300);
+  for (let i = 0; i < cols; i++) ctx.fillText(String(i + 1), colX(i), 300);
+  ctx.fillText('TOTAL', colX(cols) + 4, 300);
   for (const [team, y] of [['you', 338], ['cpu', 376]]) {
     ctx.fillStyle = TEAMS[team].light; ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.fillText(TEAMS[team].short + (state.hammer === team ? ' 🔨' : ''), 226, y);
     ctx.fillStyle = '#fff';
-    for (let i = 0; i < ENDS_IN_MATCH; i++) {
+    for (let i = 0; i < cols; i++) {
       const rec = state.endScores[i];
       ctx.fillText(rec ? String(rec.scorer === team ? rec.points : 0) : '·', colX(i), y);
     }
     ctx.font = 'bold 25px system-ui, sans-serif';
-    ctx.fillText(String(state.score[team]), colX(ENDS_IN_MATCH) + 4, y);
+    ctx.fillText(String(state.score[team]), colX(cols) + 4, y);
   }
   ctx.font = 'bold 20px system-ui, sans-serif'; ctx.fillStyle = '#fff';
   if (state.phase === 'match-card') {
@@ -488,8 +535,33 @@ function drawEndCard() {
   } else {
     ctx.fillText(state.message, cx, 434);
     ctx.font = '15px system-ui, sans-serif'; ctx.fillStyle = '#bcd6ea';
-    ctx.fillText(`${TEAMS[state.hammer].short} has the hammer 🔨 next · SPACE`, cx, 474);
+    ctx.fillText(state.extraEnd ? 'Extra end on tie — winner takes the bonspiel · SPACE'
+      : `${TEAMS[state.hammer].short} has the hammer 🔨 next · tied after 4 = extra end`, cx, 474);
   }
+}
+
+function drawHelpPause() {
+  if (!state.help && !state.paused) return;
+  ctx.fillStyle = 'rgba(4,12,22,0.72)'; ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+  panel(ctx, 340, 150, 600, 420, 'rgba(8,20,36,0.96)');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffd23f'; ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.fillText(state.paused && !state.help ? '⏸ PAUSED' : '🥌 HOW TO PLAY', 640, 196);
+  ctx.fillStyle = '#eaf4fb'; ctx.font = '17px system-ui, sans-serif';
+  const lines = [
+    'MOUSE / TOUCH: aim · click or tap to throw',
+    'Hold SPACE or touch while sliding: SWEEP (less friction)',
+    '1 DRAW · 2 GUARD · 3 TAKEOUT · Q/E curl · ↑↓ power',
+    'T: 1P vs CPU ⇄ 2P HOTSEAT (share mouse, keys or touch)',
+    'G: AI difficulty ROOKIE / CLUB / PRO',
+    '4 ends, 6 stones a side. Hammer = last stone, flips',
+    'to the team that did not score. Blank end: hammer stays.',
+    'TIED after end 4? An EXTRA END decides the match!',
+    'H help · P pause · R restart · M mute',
+  ];
+  lines.forEach((line, i) => ctx.fillText(line, 640, 248 + i * 34));
+  ctx.fillStyle = '#bcd6ea'; ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillText('Click / tap or press H / P to return to the ice', 640, 540);
 }
 
 function draw() {
@@ -509,6 +581,7 @@ function draw() {
   drawBottomPanel();
   drawMessage();
   drawEndCard();
+  drawHelpPause();
 }
 
 // --- staged screenshot scenes (real game state, seeded) ---------------------
