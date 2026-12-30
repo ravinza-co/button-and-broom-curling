@@ -8,6 +8,7 @@ import {
   SHEET, TEAMS, STONES_PER_END, ENDS_IN_MATCH, ICE,
   makeStone, stepStones, applyHogRule, scoreEnd, nextHammer,
   planAiShot, launchVelocity, drawSpeed, DIFFICULTIES, DIFFICULTY_ORDER, matchOutcome,
+  TAP_LAYOUT, hitRect, firstThrower, nextThrower,
 } from './curling-rules.js';
 import {
   VIEW, toPx, drawArena, drawSheet, drawTrail, drawStone, drawPerson, panel, meter, drawScoreTower,
@@ -20,9 +21,9 @@ const params = new URLSearchParams(location.search);
 const shotScene = params.get('shot');
 
 const SHOT_TYPES = {
-  draw: { name: 'DRAW', key: '1', blurb: 'slide it onto the button' },
-  guard: { name: 'GUARD', key: '2', blurb: 'park it in front of the house' },
-  takeout: { name: 'TAKEOUT', key: '3', blurb: 'smash their shot stone out' },
+  draw: { name: 'DRAW', key: '1', blurb: 'onto the button' },
+  guard: { name: 'GUARD', key: '2', blurb: 'front of the house' },
+  takeout: { name: 'TAKEOUT', key: '3', blurb: 'smash their stone' },
 };
 
 const state = {
@@ -96,7 +97,7 @@ function startEnd() {
   state.stones = [];
   state.thrown = { you: 0, cpu: 0 };
   // The team without the hammer throws the first stone of the end.
-  state.turn = state.hammer === 'you' ? 'cpu' : 'you';
+  state.turn = firstThrower(state.hammer);
   state.lastResult = null;
   nextTurn(state.extraEnd ? `EXTRA END ${state.end} — tied match, this end decides!` : `End ${state.end} of ${ENDS_IN_MATCH}. ${TEAMS[state.hammer].short} holds the hammer 🔨`);
 }
@@ -177,11 +178,8 @@ function settleShot() {
       : d <= SHEET.rings[0] ? `Stone sits ${d.toFixed(2)} m from the button.`
       : 'Stone stops short of the house — a guard, maybe.';
   }
-  state.turn = state.turn === 'you' ? 'cpu' : 'you';
-  // If one side is out of stones the other throws the rest (hammer end).
-  if (stonesLeft(state.turn) === 0 && !endOver()) {
-    state.turn = state.turn === 'you' ? 'cpu' : 'you';
-  }
+  // Alternate throws; a side out of stones lets the other throw the rest.
+  state.turn = nextThrower(state.thrown, state.turn) ?? state.turn;
   nextTurn();
 }
 
@@ -205,6 +203,16 @@ function finishEnd() {
 }
 
 // --- input ------------------------------------------------------------------
+function toggleMode(mode) {
+  state.mode = mode ?? (state.mode === 'cpu' ? 'hotseat' : 'cpu');
+  // Switching mid-turn must hand the turn to the right pilot: AI think
+  // becomes a human aim in hotseat, and a CPU aim becomes AI think in 1P.
+  if ((state.phase === 'ai-think' && humanTurn()) ||
+      (state.phase === 'aim' && !humanTurn())) {
+    nextTurn(state.mode === 'hotseat' ? '2P hotseat on.' : '1P vs CPU on.');
+  }
+}
+
 const keys = new Set();
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
@@ -215,7 +223,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') state.curl = -1;
   if (e.code === 'KeyE') state.curl = 1;
   if (e.code === 'KeyM') state.muted = !state.muted;
-  if (e.code === 'KeyT') { state.mode = state.mode === 'cpu' ? 'hotseat' : 'cpu'; if (state.phase === 'ai-think' && humanTurn()) nextTurn('2P hotseat on.'); }
+  if (e.code === 'KeyT') toggleMode();
   if (e.code === 'KeyG') state.difficulty = DIFFICULTY_ORDER[(DIFFICULTY_ORDER.indexOf(state.difficulty) + 1) % 3];
   if (e.code === 'KeyH') state.help = !state.help;
   if (e.code === 'KeyP') state.paused = !state.paused;
@@ -245,23 +253,19 @@ canvas.addEventListener('pointerdown', (e) => {
   const mx = ((e.clientX - r.left) / r.width) * VIEW.w;
   const my = ((e.clientY - r.top) / r.height) * VIEW.h;
   if (state.help || state.paused) { state.help = false; state.paused = false; return; }
-  // Mode + difficulty selectors, bottom-right (labelled, clickable/tappable).
-  if (my > 638 && my < 664 && mx > 1078) {
-    state.mode = mx < 1162 ? 'cpu' : 'hotseat';
-    if (state.phase === 'ai-think' && humanTurn()) nextTurn('2P hotseat on.');
-    return;
+  // Mode + difficulty selectors, bottom-right: 48px-tall hit areas
+  // (TAP_LAYOUT), labelled, clickable/tappable.
+  for (const pill of TAP_LAYOUT.modePills) {
+    if (hitRect(pill, mx, my)) { toggleMode(pill.mode); return; }
   }
-  if (my > 670 && my < 696 && mx > 1078) {
-    state.difficulty = DIFFICULTY_ORDER[Math.min(2, Math.max(0, ((mx - 1078) / 56) | 0))];
-    return;
+  for (const pill of TAP_LAYOUT.difficultyPills) {
+    if (hitRect(pill, mx, my)) { state.difficulty = pill.difficulty; return; }
   }
-  // Shot-type buttons live in the bottom panel.
-  if (state.phase === 'aim' && my > 648 && my < 692) {
-    const types = Object.keys(SHOT_TYPES);
-    types.forEach((type, i) => {
-      if (mx > 36 + i * 176 && mx < 36 + i * 176 + 162) applyShotPreset(type);
-    });
-    return;
+  // Shot-type cards live in the bottom panel (64px tall hit areas).
+  if (state.phase === 'aim') {
+    for (const card of TAP_LAYOUT.shotCards) {
+      if (hitRect(card, mx, my)) { applyShotPreset(card.type); return; }
+    }
   }
   if (state.phase === 'aim' && my < 640) throwPlayerStone();
   else if (state.phase === 'end-card') advanceEnd();
@@ -439,19 +443,19 @@ function makeStonePreview(team) {
 }
 
 function drawBottomPanel() {
-  panel(ctx, 24, 628, 1232, 84);
-  // Shot-type buttons
-  Object.entries(SHOT_TYPES).forEach(([type, info], i) => {
-    const x = 36 + i * 176;
-    const active = state.shotType === type && humanTurn();
+  panel(ctx, 24, 620, 1232, 92);
+  // Shot-type cards: 64px tall, big labels — readable and tappable.
+  for (const card of TAP_LAYOUT.shotCards) {
+    const info = SHOT_TYPES[card.type];
+    const active = state.shotType === card.type && humanTurn();
     ctx.fillStyle = active ? '#0e7c86' : 'rgba(255,255,255,0.12)';
-    ctx.beginPath(); ctx.roundRect(x, 648, 162, 44, 10); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, 12); ctx.fill();
     if (active) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3; ctx.stroke(); }
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 18px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(`${info.key} · ${info.name}`, x + 81, 664);
-    ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = '#d7e7f2';
-    ctx.fillText(info.blurb, x + 81, 682);
-  });
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 21px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`${info.key} · ${info.name}`, card.x + card.w / 2, card.y + 22);
+    ctx.font = 'bold 13px system-ui, sans-serif'; ctx.fillStyle = '#d7e7f2';
+    ctx.fillText(info.blurb, card.x + card.w / 2, card.y + 46);
+  }
   // Power meter with draw-weight tick
   const drawP = powerForSpeed(drawSpeed(SHEET.houseX));
   meter(ctx, 584, 658, 250, state.power, '#ffd23f', 'POWER  ↑ ↓',
@@ -464,28 +468,29 @@ function drawBottomPanel() {
   meter(ctx, 584, 696, 250, state.curl > 0 ? 0.85 : 0.15, '#7fe3ea',
     'CURL  Q / E', state.curl > 0 ? 'OUT ↷' : 'IN ↶');
   const friction = state.sweeping ? ICE.sweptFriction : ICE.friction;
-  meter(ctx, 856, 658, 168, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
+  meter(ctx, 856, 658, 138, friction / 0.5, state.sweeping ? '#ffaa28' : '#8fb8d8',
     'ICE FRICTION', state.sweeping ? 'SWEPT' : 'PEBBLE');
-  ctx.fillStyle = '#d7e7f2'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('TOUCH: tap throw', 856, 690);
-  ctx.fillText('hold to sweep', 856, 706);
+  ctx.fillStyle = '#d7e7f2'; ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('TOUCH: tap throw · hold sweep', 856, 686);
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillText('📱 PHONE: 48px tap bar below', 856, 702);
   // Mode + AI difficulty selectors (T / G keys, click or tap).
-  const pill = (x, y, w, text, on) => {
+  // Painted pills sit centred in their 48px hit areas (TAP_LAYOUT).
+  const pill = (rect, text, on) => {
     ctx.fillStyle = on ? '#ffd23f' : 'rgba(255,255,255,0.14)';
-    ctx.beginPath(); ctx.roundRect(x, y, w, 26, 9); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(rect.x, rect.y + 6, rect.w, 36, 10); ctx.fill();
     ctx.fillStyle = on ? '#22303e' : '#d7e7f2';
-    ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(text, x + w / 2, y + 14);
+    ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(text, rect.x + rect.w / 2, rect.y + 25);
   };
-  ctx.fillStyle = '#bcd6ea'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText('MODE', 1036, 652);
-  pill(1078, 638, 80, '1P vs CPU', state.mode === 'cpu');
-  pill(1162, 638, 82, '2P HOTSEAT', state.mode === 'hotseat');
+  ctx.fillStyle = '#bcd6ea'; ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('MODE', 1006, 647);
+  pill(TAP_LAYOUT.modePills[0], '1P vs CPU', state.mode === 'cpu');
+  pill(TAP_LAYOUT.modePills[1], '2P HOTSEAT', state.mode === 'hotseat');
   ctx.fillStyle = '#bcd6ea'; ctx.textAlign = 'left';
-  ctx.fillText('AI', 1036, 684);
-  DIFFICULTY_ORDER.forEach((d, i) => pill(1078 + i * 56, 670, 52, DIFFICULTIES[d].name, state.difficulty === d));
-  ctx.fillStyle = '#d7e7f2'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('T MODE · G AI · H HELP · P PAUSE', 1140, 708);
+  ctx.fillText('AI', 1006, 695);
+  TAP_LAYOUT.difficultyPills.forEach((rect) =>
+    pill(rect, DIFFICULTIES[rect.difficulty].name, state.difficulty === rect.difficulty));
 }
 
 function drawMessage() {
@@ -651,6 +656,42 @@ function stageScene(name) {
   }
 }
 
+// --- phone tap bar (DOM, 48 CSS px targets on narrow screens) --------------
+const touchbar = document.getElementById('touchbar');
+function syncTouchbar() {
+  if (!touchbar) return;
+  touchbar.querySelectorAll('[data-shot]').forEach((b) =>
+    b.classList.toggle('on', b.dataset.shot === state.shotType));
+  const modeBtn = document.getElementById('tb-mode');
+  const aiBtn = document.getElementById('tb-ai');
+  const modeText = state.mode === 'hotseat' ? '2P HOTSEAT' : '1P vs CPU';
+  const aiText = `AI: ${DIFFICULTIES[state.difficulty].name}`;
+  if (modeBtn.textContent !== modeText) modeBtn.textContent = modeText;
+  if (aiBtn.textContent !== aiText) aiBtn.textContent = aiText;
+}
+if (touchbar) {
+  touchbar.querySelectorAll('[data-shot]').forEach((b) =>
+    b.addEventListener('click', () => { applyShotPreset(b.dataset.shot); syncTouchbar(); }));
+  document.getElementById('tb-mode').addEventListener('click', () => { toggleMode(); syncTouchbar(); });
+  document.getElementById('tb-ai').addEventListener('click', () => {
+    state.difficulty = DIFFICULTY_ORDER[(DIFFICULTY_ORDER.indexOf(state.difficulty) + 1) % 3];
+    syncTouchbar();
+  });
+  document.getElementById('tb-help').addEventListener('click', () => { state.help = !state.help; });
+  const throwBtn = document.getElementById('tb-throw');
+  throwBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (state.help || state.paused) { state.help = false; state.paused = false; }
+    else if (state.phase === 'aim' && humanTurn()) throwPlayerStone();
+    else if (state.phase === 'end-card') advanceEnd();
+    else if (state.phase === 'match-card') resetMatch();
+    mouseDown = true; // holding the button sweeps the sliding stone
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) {
+    throwBtn.addEventListener(ev, () => { mouseDown = false; });
+  }
+}
+
 // --- boot -------------------------------------------------------------------
 if (shotScene) stageScene(shotScene);
 else resetMatch();
@@ -674,6 +715,10 @@ function frame(now) {
     state.t += dt; // idle bobbing only; staged state stays put
   }
   draw();
+  syncTouchbar();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Headless playtest handle (no effect on play).
+window.buttonBroom = { state, update, throwPlayerStone, applyShotPreset, resetMatch, toggleMode };

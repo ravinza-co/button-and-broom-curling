@@ -38,6 +38,7 @@ sweepers are all drawn in code, and the sounds are synthesized.
 | G | AI difficulty: Rookie / Club / Pro |
 | H / P | Help overlay / pause |
 | Touch | Tap to throw, hold to sweep |
+| Phone (≤820px) | 48px tap bar under the sheet: shot cards, THROW/SWEEP, mode, AI, help — all ≥48 CSS px, 16px labels |
 | R | Restart match |
 | M | Mute |
 

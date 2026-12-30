@@ -196,6 +196,76 @@ export function planAiShot(stones, rng = Math.random, difficulty = 'club') {
   };
 }
 
+// Tap-target layout for the bottom control panel, in canvas pixels.
+// Every control's hit area is at least 48px tall and 48px wide (the
+// phone tap-bar rule), even where the painted pill is slimmer; the main
+// loop draws and hit-tests from these exact rectangles, and the test
+// suite proves the minimums. On narrow screens a DOM tap bar with real
+// 48 CSS px buttons takes over (see game/index.html).
+export const TAP_LAYOUT = {
+  shotCards: ['draw', 'guard', 'takeout'].map((type, i) => ({
+    type, x: 36 + i * 176, y: 632, w: 162, h: 64,
+  })),
+  modePills: [
+    { mode: 'cpu', x: 1078, y: 622, w: 80, h: 48 },
+    { mode: 'hotseat', x: 1162, y: 622, w: 82, h: 48 },
+  ],
+  difficultyPills: DIFFICULTY_ORDER.map((difficulty, i) => ({
+    difficulty, x: 1078 + i * 56, y: 670, w: 52, h: 48,
+  })),
+};
+export function hitRect(rect, x, y) {
+  return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
+}
+
+// Turn flow, pure so hotseat order is testable: the team without the
+// hammer throws first; throws then alternate, and a side that runs out
+// of stones lets the other throw the rest of the end.
+export function firstThrower(hammer) { return hammer === 'you' ? 'cpu' : 'you'; }
+export function nextThrower(thrown, current, perEnd = STONES_PER_END) {
+  const other = current === 'you' ? 'cpu' : 'you';
+  if (thrown[other] < perEnd) return other;
+  if (thrown[current] < perEnd) return current;
+  return null;
+}
+
+// Headless full-match simulation with the exact physics, AI, hog rule,
+// scoring, hammer flips and extra-end rule the browser game uses.
+// rng is injectable so tests are deterministic. Both sides plan with
+// planAiShot (which reads the opponent as 'you', hence the team flip).
+export function simulateMatch(rng = Math.random, difficulty = 'club') {
+  const score = { you: 0, cpu: 0 };
+  const endScores = [];
+  let hammer = 'cpu';
+  let end = 0;
+  let outcome = { finished: false, extraEnd: false, winner: null };
+  while (!outcome.finished && end < ENDS_IN_MATCH + 8) {
+    end++;
+    const stones = [];
+    const thrown = { you: 0, cpu: 0 };
+    let turn = firstThrower(hammer);
+    while (turn) {
+      const view = stones.map((s) => ({ ...s, team: s.team === turn ? 'cpu' : 'you' }));
+      const shot = planAiShot(view, rng, difficulty);
+      const stone = makeStone(turn, SHEET.hackX, 0);
+      const v = launchVelocity(shot);
+      stone.vx = v.vx; stone.vy = v.vy; stone.spin = shot.spin; stone.moving = true;
+      stones.push(stone);
+      thrown[turn]++;
+      let moving = true, guard = 0;
+      while (moving && guard++ < 20000) moving = stepStones(stones, 1 / 240);
+      applyHogRule(stones, stone.id);
+      turn = nextThrower(thrown, turn);
+    }
+    const result = scoreEnd(stones);
+    if (result.scorer) score[result.scorer] += result.points;
+    endScores.push({ end, ...result });
+    hammer = nextHammer(hammer, result);
+    outcome = matchOutcome(score, end);
+  }
+  return { score, endScores, ends: end, winner: outcome.winner, extraEnd: end > ENDS_IN_MATCH };
+}
+
 // Convert a planned shot (target + speed + spin) into a launch velocity
 // from the hack, aiming up-sheet with the curl allowance baked in.
 export function launchVelocity(shot) {

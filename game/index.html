@@ -6,12 +6,40 @@
 <title>Button &amp; Broom — The Lantern Curling Club</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1626; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  body { display: flex; flex-direction: column; }
+  #game { flex: 1 1 auto; width: 100%; min-height: 0; display: block; touch-action: none; }
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Phone tap bar: real 48 CSS px targets with 16px labels, shown only
+     where the scaled canvas controls would be too small to tap or read. */
+  #touchbar { display: none; }
+  @media (max-width: 820px) {
+    #game { flex: 0 0 auto; aspect-ratio: 16 / 9; }
+    #touchbar {
+      display: flex; flex-wrap: wrap; gap: 8px; padding: 10px;
+      background: #0d2036; flex: 1 1 auto; align-content: flex-start;
+    }
+    #touchbar button {
+      min-height: 48px; min-width: 48px; padding: 10px 14px; flex: 1 1 28%;
+      font: bold 16px system-ui, sans-serif; color: #eaf4fb;
+      background: #16405c; border: 2px solid rgba(160,200,230,0.55);
+      border-radius: 12px; touch-action: none; cursor: pointer;
+    }
+    #touchbar button.on { background: #0e7c86; border-color: #ffd23f; color: #fff; }
+    #touchbar button.big { flex: 1 1 100%; background: #b8860b; color: #fff; font-size: 19px; }
+  }
 </style>
 </head>
 <body>
 <canvas id="game" width="1280" height="720" aria-label="Button and Broom curling: aim, throw and sweep stones into the house against the Frostbite club, end by end, hammer and score on screen"></canvas>
+<nav id="touchbar" aria-label="Touch controls">
+  <button type="button" data-shot="draw">1 · DRAW</button>
+  <button type="button" data-shot="guard">2 · GUARD</button>
+  <button type="button" data-shot="takeout">3 · TAKEOUT</button>
+  <button type="button" id="tb-throw" class="big">🥌 THROW — hold to SWEEP</button>
+  <button type="button" id="tb-mode">1P vs CPU</button>
+  <button type="button" id="tb-ai">AI: CLUB</button>
+  <button type="button" id="tb-help">? HELP</button>
+</nav>
 <p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main-curling-loop.js"></script>
 </body>
